@@ -20,7 +20,14 @@ import httpx
 logger = logging.getLogger(__name__)
 
 # Free tiers, fastest first; the local model is the offline backup.
+# Gemini also serves image understanding from the same Google AI Studio key
+# already used for Gemini Live. This avoids requiring NVIDIA/Ollama for vision.
 CLOUD = [
+    (
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "GEMINI_API_KEY",
+        os.environ.get("ULTRON_VISION_GEMINI_MODEL", "gemini-3.8-flash"),
+    ),
     (
         "https://integrate.api.nvidia.com/v1",
         "NVIDIA_API_KEY",
@@ -85,31 +92,37 @@ def look(
     keys = _load_keys()
     for base, key_name, model in sorted(CLOUD, key=lambda c: prefer not in c[2]):
         key = keys.get(key_name) or os.environ.get(key_name)
+        if key_name == "GEMINI_API_KEY" and not key:
+            key = keys.get("GOOGLE_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key or time.time() - _DOWN.get(model, 0) < DOWN_FOR:
             continue
         try:
+            body = {
+                "model": model,
+                "max_tokens": 400,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": text},
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/jpeg;base64,{b64}"
+                                },
+                            },
+                        ],
+                    }
+                ],
+            }
+            # Gemini's OpenAI-compatible endpoint doesn't need the
+            # NVIDIA-specific reasoning setting.
+            if key_name != "GEMINI_API_KEY":
+                body["reasoning_effort"] = "none"
             r = httpx.post(
                 f"{base}/chat/completions",
                 headers={"Authorization": f"Bearer {key}"},
-                json={
-                    "model": model,
-                    "max_tokens": 400,
-                    "reasoning_effort": "none",  # 1-2 s instead of 8 s of thinking
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": text},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url": f"data:image/jpeg;base64,{b64}"
-                                    },
-                                },
-                            ],
-                        }
-                    ],
-                },
+                json=body,
                 timeout=15,  # a slow provider hands over to the next quickly
             )
             r.raise_for_status()
@@ -123,19 +136,27 @@ def look(
         return ""
     from ultron.server.assistant_tools import LOCAL_URL, VISION_KEEP, VISION_MODEL
 
-    r = httpx.post(
-        f"{LOCAL_URL}/api/chat",
-        timeout=180,
-        json={
-            "model": VISION_MODEL,
-            "stream": False,
-            "think": False,
-            "keep_alive": VISION_KEEP,
-            "messages": [{"role": "user", "content": text, "images": [b64]}],
-        },
-    )
-    r.raise_for_status()
-    return (r.json().get("message", {}).get("content") or "").strip()
+    try:
+        r = httpx.post(
+            f"{LOCAL_URL}/api/chat",
+            timeout=180,
+            json={
+                "model": VISION_MODEL,
+                "stream": False,
+                "think": False,
+                "keep_alive": VISION_KEEP,
+                "messages": [{"role": "user", "content": text, "images": [b64]}],
+            },
+        )
+        r.raise_for_status()
+        return (r.json().get("message", {}).get("content") or "").strip()
+    except httpx.HTTPError as exc:
+        logger.warning("Local vision unavailable: %s", type(exc).__name__)
+        # Do not invent visual details or crash the entire voice reply.
+        return (
+            "The camera frame could not be analyzed. Tell the user that vision "
+            "is currently unavailable and do not claim to see its contents."
+        )
 
 
 # PC commands are about the screen, not the camera: skip the look and its seconds.
