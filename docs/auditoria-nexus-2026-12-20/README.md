@@ -12,6 +12,7 @@
 1. [AUDITORIA_TECNICA.md](AUDITORIA_TECNICA.md) — inventário, arquitetura, achados com evidências, riscos, desempenho e limites.
 2. [PLANO_PT_BR.md](PLANO_PT_BR.md) — projeto detalhado de evolução para português do Brasil, voz, interface e controle do PC.
 3. [CHECKLIST_QA.md](CHECKLIST_QA.md) — testes automatizados e testes reais antes de considerar o upgrade pronto.
+4. [IMPLEMENTACAO_GEMINI_LIVE.md](IMPLEMENTACAO_GEMINI_LIVE.md) — primeiro modo opcional de voz PT-BR via Gemini 4 Live (Free tier): instalação, privacidade, limitações e smoke test.
 
 ## Conclusão executiva
 
@@ -25,7 +26,7 @@ A base **já possui mecanismos multilíngues parciais**, mas o fluxo principal d
 - [x] Inspeção de estrutura, módulos de voz, configuração, TTS, UI, segurança e testes existentes.
 - [x] Documentação de auditoria criada nesta branch separada.
 - [ ] Execução de testes reais/benchmark local: **não realizada**.
-- [ ] Implementação do suporte PT-BR: **não realizada**.
+- [ ] Implementação do suporte PT-BR completo: **não realizada**. O modo experimental Gemini Live de conversa (sem ferramentas do PC) está disponível na branch `feature/gemini-live-ptbr`, ainda sem teste funcional.
 - [ ] Merge em `main`: **não realizado**.
 
 **Por que branch separada?** O workflow `.github/workflows/ci.yml` dispara em `push` na `main`, inclusive alterações apenas documentais. Mantemos a documentação isolada para evitar CI/builds de custo desnecessário, conforme a política de GitHub Actions da biblioteca `VNSANTS/Ai-skills`. Nenhum workflow foi desabilitado ou contornado no código de produção.
