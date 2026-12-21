@@ -603,6 +603,10 @@ class Ears:
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
+            # Release the audio device while the opt-in Gemini Live console owns it.
+            if self.app.live_running() or self.app.live_starting or not self.app.s["listening"]:
+                time.sleep(0.2)
+                continue
             dev = pick_mic(self.app.s["mic"])
             try:
                 with sd.InputStream(
@@ -639,7 +643,7 @@ class Ears:
         # The 0.4 s before the trigger: the soft start of "Ul-tron" is under the
         # loudness bar, and Whisper hears nothing without it.
         pre: collections.deque = collections.deque(maxlen=5)
-        while not self.restart.is_set():
+        while not self.restart.is_set() and not self.app.live_running() and not self.app.live_starting:
             chunk = stream.read(CHUNK)[0][:, 0]
             if not s["listening"] or self.app.hud_listening:
                 self.app.set_state("paused")
@@ -1133,6 +1137,66 @@ class UltronApp:
         self.state = ""
         self.icon = None
         self.done = False
+        self.live_process: subprocess.Popen | None = None
+        self.live_starting = False
+
+    def live_running(self) -> bool:
+        """Whether the optional Google voice companion currently owns the mic."""
+        return self.live_process is not None and self.live_process.poll() is None
+
+    def _start_gemini_live(self) -> None:
+        """Explicit action: pause the local listener and open a separate console."""
+        if self.live_starting or self.live_running():
+            if self.icon:
+                self.icon.notify("O Gemini Live já está aberto.", "Ultron")
+            return
+        if not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+            if self.icon:
+                self.icon.notify(
+                    "Configure GEMINI_API_KEY em cloud-keys.env primeiro.", "Ultron"
+                )
+            return
+        python = Path(sys.executable).with_name("python.exe")
+        if not python.exists():
+            if self.icon:
+                self.icon.notify("Python do ambiente não encontrado.", "Ultron")
+            return
+
+        previous_listening = bool(self.s["listening"])
+        self.live_starting = True
+        self.s["listening"] = False  # Session-only; don't persist a temporary pause.
+        self.ears.restart.set()
+
+        def run_companion() -> None:
+            try:
+                # Allow the local listener's PortAudio stream to close first.
+                time.sleep(0.5)
+                self.live_process = subprocess.Popen(
+                    [str(python), "-m", "ultron.gemini_live_voice"],
+                    cwd=str(ROOT),
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+                self.live_starting = False
+                rc = self.live_process.wait()
+                if rc != 0 and self.icon and not self.done:
+                    self.icon.notify(
+                        "Gemini Live terminou com erro. Confira a janela do console.",
+                        "Ultron",
+                    )
+            except (OSError, ValueError):
+                log.exception("Could not start Gemini Live")
+                if self.icon and not self.done:
+                    self.icon.notify("Erro ao iniciar Gemini Live.", "Ultron")
+            finally:
+                self.live_process = None
+                self.live_starting = False
+                if not self.done:
+                    self.s["listening"] = previous_listening
+                    self.ears.restart.set()
+
+        threading.Thread(
+            target=run_companion, name="ultron-gemini-live", daemon=True
+        ).start()
 
     def _image(self, rgb):
         from PIL import Image, ImageDraw
@@ -1260,6 +1324,10 @@ class UltronApp:
                 lambda *_: self._set_pilot(not self.pilot),
                 checked=lambda _i: bool(self.pilot),
             ),
+            Item(
+                "Gemini Live — voz PT-BR (online)",
+                lambda *_: self._start_gemini_live(),
+            ),
             pystray.Menu.SEPARATOR,
             Item(
                 "Support Ultron",
@@ -1275,9 +1343,12 @@ class UltronApp:
         save_settings(self.s)
 
     def quit(self, icon, _item) -> None:
+        self.done = True
+        if self.live_running():
+            # User explicitly quit Ultron; end the companion session too.
+            self.live_process.terminate()
         self.mouth.stop()
         stop_services()
-        self.done = True
         icon.stop()
 
     def _boot(self) -> None:
