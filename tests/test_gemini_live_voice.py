@@ -106,12 +106,13 @@ def test_interrupt_discards_old_playback():
 async def test_speaker_writes_raw_audio(monkeypatch):
     queue = asyncio.Queue()
     event = asyncio.Event()
+    loop = asyncio.get_running_loop()
     chunks = []
     stream = MagicMock()
 
     def write(data):
         chunks.append(data)
-        event.set()
+        loop.call_soon_threadsafe(event.set)
 
     stream.write.side_effect = write
     worker = asyncio.create_task(live._play_speaker(stream, queue))
