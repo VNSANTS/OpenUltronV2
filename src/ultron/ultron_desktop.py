@@ -1166,11 +1166,14 @@ class UltronApp:
         self.live_starting = True
         self.s["listening"] = False  # Session-only; don't persist a temporary pause.
         self.ears.restart.set()
+        self.mouth.stop()
 
         def run_companion() -> None:
             try:
                 # Allow the local listener's PortAudio stream to close first.
                 time.sleep(0.5)
+                if self.done:
+                    return  # The user quit while the console was starting.
                 self.live_process = subprocess.Popen(
                     [str(python), "-m", "ultron.gemini_live_voice"],
                     cwd=str(ROOT),
@@ -1238,7 +1241,9 @@ class UltronApp:
                     if (
                         time.time() - ev.get("ts", 0) < 600
                     ):  # don't read out stale reminders
-                        self.mouth.say(_persona(ev["text"]))
+                        # Do not speak over a live microphone session.
+                        if not self.live_running() and not self.live_starting:
+                            self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
                             self.icon.notify(ev["text"][:250], "Ultron")
             except Exception:
