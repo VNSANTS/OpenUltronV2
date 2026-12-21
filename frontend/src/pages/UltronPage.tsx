@@ -78,14 +78,14 @@ type Settings = {
 const DEFAULTS: Settings = {
   accent: 'ultron',
   ears: 'browser',
-  lang: 'en-IN',
+  lang: 'pt-BR',
   engine: 'ultron',
   browserVoice: '',
   kokoroVoice: 'bm_george',
   rate: 1.05,
   model: 'ultron-free',
   replyStyle: 'short',
-  callMe: 'sir',
+  callMe: 'senhor',
   creator: '',
   autoListen: false,
   wakeWord: false,
@@ -229,9 +229,19 @@ async function ultronSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
   return r.blob();
 }
 
-function pickBrowserVoice(name: string): SpeechSynthesisVoice | undefined {
+function pickBrowserVoice(name: string, lang: Settings['lang']): SpeechSynthesisVoice | undefined {
   const voices = speechSynthesis.getVoices();
-  if (name) return voices.find((v) => v.name === name);
+  if (name) {
+    const selected = voices.find((v) => v.name === name && v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+    if (selected) return selected;
+  }
+  // Choose a voice in the user's spoken language instead of always selecting English.
+  if (lang === 'pt-BR') return (
+    voices.find((v) => /^pt-BR$/i.test(v.lang) && /Natural/i.test(v.name)) ||
+    voices.find((v) => /^pt-BR$/i.test(v.lang)) ||
+    voices.find((v) => /^pt/i.test(v.lang))
+  );
+  if (lang === 'hi-IN') return voices.find((v) => /^hi/i.test(v.lang));
   // Edge ships natural neural voices; prefer a British male, then any en-GB.
   return (
     voices.find((v) => /Ryan.*Natural|Thomas.*Natural/i.test(v.name)) ||
@@ -781,9 +791,9 @@ export function UltronPage() {
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
-        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
+        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice, s.lang);
         if (v) u.voice = v;
-        if (hindi) u.lang = 'hi-IN';
+        u.lang = hindi ? 'hi-IN' : s.lang;
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -1902,9 +1912,9 @@ export function UltronPage() {
               <label>
                 Voice
                 <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
-                  <option value="">Auto (best British voice)</option>
+                  <option value="">Auto (voice for selected language)</option>
                   {voices
-                    .filter((v) => /^en/i.test(v.lang))
+                    .filter((v) => v.lang.toLowerCase().startsWith(settings.lang.slice(0, 2).toLowerCase()))
                     .map((v) => (
                       <option key={v.name} value={v.name}>
                         {v.name.replace(/^Microsoft /, '')} · {v.lang}
