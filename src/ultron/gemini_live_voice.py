@@ -14,6 +14,8 @@ import os
 import sys
 from typing import Any
 
+from ultron.core.paths import get_config_dir
+
 MODEL_DEFAULT = "gemini-4-live"  # Free-tier-compatible BidiGenerateContent model.
 INPUT_RATE = 16_000
 OUTPUT_RATE = 24_000
@@ -47,8 +49,24 @@ def build_config(*, voice: str = "") -> dict[str, Any]:
 
 
 def _get_api_key() -> str:
-    """The key must be supplied locally; never ship a project API key."""
-    return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    """Read env or the user's local keys file, never the tracked repository."""
+    value = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if value:
+        return value.strip()
+    try:
+        lines = (get_config_dir() / "cloud-keys.env").read_text(
+            encoding="utf-8-sig"
+        ).splitlines()
+    except OSError:
+        return ""
+    values = {}
+    for line in lines:
+        if "=" not in line or line.lstrip().startswith("#"):
+            continue
+        key, raw = line.split("=", 1)
+        if key.strip() in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            values[key.strip()] = raw.strip().strip('"').strip("'")
+    return values.get("GEMINI_API_KEY") or values.get("GOOGLE_API_KEY") or ""
 
 
 def _extract_response(message: Any) -> tuple[list[bytes], str, str, bool]:
